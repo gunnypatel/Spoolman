@@ -1,4 +1,4 @@
-import { EditOutlined, EyeOutlined, FileOutlined, FilterOutlined, PlusSquareOutlined } from "@ant-design/icons";
+import { CameraOutlined, EditOutlined, EyeOutlined, FileOutlined, FilterOutlined, PlusSquareOutlined } from "@ant-design/icons";
 import { List, useTable } from "@refinedev/antd";
 import { IResourceComponentsProps, useInvalidate, useNavigation, useTranslate } from "@refinedev/core";
 import { Button, Dropdown, Table } from "antd";
@@ -169,6 +169,13 @@ export const FilamentList: React.FC<IResourceComponentsProps> = () => {
     <List
       headerButtons={({ defaultButtons }) => (
         <>
+          <Button
+            type="default"
+            icon={<CameraOutlined />}
+            onClick={() => navigate("/filaments/photo-upload")}
+          >
+            Add from Photo
+          </Button>
           <Button
             type="primary"
             icon={<FilterOutlined />}

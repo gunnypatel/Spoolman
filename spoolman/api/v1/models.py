@@ -427,3 +427,116 @@ class SettingEvent(Event):
 
     payload: SettingKV = Field(description="Updated setting.")
     resource: Literal["setting"] = Field(description="Resource type.")
+
+
+# Photo extraction models
+
+
+class ExtractionResult(BaseModel):
+    """LLM extraction result from a filament label photo."""
+
+    vendor: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Vendor/brand name extracted from label.",
+        examples=["Hatchbox"],
+    )
+    filament_name: Optional[str] = Field(
+        None,
+        max_length=128,
+        description="Product name or model extracted from label.",
+        examples=["PLA 1.75mm Black"],
+    )
+    material: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Material type extracted from label.",
+        examples=["PLA"],
+    )
+    diameter: Optional[float] = Field(
+        None,
+        ge=0.1,
+        le=10.0,
+        description="Filament diameter in mm extracted from label.",
+        examples=[1.75],
+    )
+    color: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Color name extracted from label.",
+        examples=["Black"],
+    )
+    weight: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Filament weight in grams extracted from label.",
+        examples=[1000],
+    )
+    spool_weight: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Empty spool weight in grams extracted from label.",
+        examples=[200],
+    )
+    price: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Price extracted from label (without currency symbol).",
+        examples=[19.99],
+    )
+    currency: Optional[str] = Field(
+        None,
+        max_length=3,
+        description="ISO 4217 currency code extracted from label.",
+        examples=["USD"],
+    )
+    confidence: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Confidence scores for each extracted field (0.0 to 1.0). "
+            "Higher values indicate more confidence in the extraction."
+        ),
+        examples=[{"vendor": 0.95, "material": 0.99, "diameter": 0.98, "color": 0.92}],
+    )
+    raw_text: Optional[str] = Field(
+        None,
+        description="Raw OCR text from photo (if available from LLM).",
+        examples=["Hatchbox PLA 1.75mm Black 1kg..."],
+    )
+    extraction_timestamp: str = Field(
+        description="ISO 8601 timestamp when extraction was performed.",
+        examples=["2025-11-02T14:30:15Z"],
+    )
+
+
+class ExtractionResponse(BaseModel):
+    """Response from photo extraction endpoint."""
+
+    success: bool = Field(
+        description="Whether extraction succeeded.",
+        examples=[True],
+    )
+    data: Optional[ExtractionResult] = Field(
+        None,
+        description="Extracted data (null if extraction failed).",
+    )
+    error: Optional[str] = Field(
+        None,
+        description="Error message if extraction failed.",
+        examples=["LLM API timeout after 30 seconds"],
+    )
+    llm_provider: Optional[str] = Field(
+        None,
+        description="LLM provider used for extraction.",
+        examples=["openai"],
+    )
+    llm_model: Optional[str] = Field(
+        None,
+        description="Specific model used for extraction.",
+        examples=["gpt-4-vision-preview"],
+    )
+    extraction_time_ms: Optional[int] = Field(
+        None,
+        description="Time taken for extraction in milliseconds.",
+        examples=[8500],
+    )

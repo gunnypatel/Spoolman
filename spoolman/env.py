@@ -467,3 +467,133 @@ def get_base_path() -> str:
 
     # Ensure it starts with / and does not end with /
     return "/" + path.strip("/")
+
+
+def get_llm_provider() -> str:
+    """Get the LLM provider from environment variables.
+
+    Returns "openai" if no environment variable was set.
+
+    Returns:
+        str: The LLM provider (openai, anthropic, or openai-compatible).
+
+    """
+    provider = os.getenv("SPOOLMAN_LLM_PROVIDER", "openai").lower()
+    if provider not in {"openai", "anthropic", "openai-compatible"}:
+        raise ValueError(
+            f"Failed to parse SPOOLMAN_LLM_PROVIDER variable: Unknown provider '{provider}'. "
+            "Valid options: openai, anthropic, openai-compatible"
+        )
+    return provider
+
+
+def get_llm_api_key() -> Optional[str]:
+    """Get the LLM API key from environment variables.
+
+    Returns None if no environment variable was set.
+
+    Returns:
+        Optional[str]: The LLM API key.
+
+    """
+    return os.getenv("SPOOLMAN_LLM_API_KEY")
+
+
+def get_llm_base_url() -> Optional[str]:
+    """Get the LLM base URL from environment variables.
+
+    Used for OpenAI-compatible local LLMs (Ollama, LM Studio, vLLM, etc).
+    Returns None if no environment variable was set.
+
+    Returns:
+        Optional[str]: The LLM base URL.
+
+    """
+    return os.getenv("SPOOLMAN_LLM_BASE_URL")
+
+
+def get_llm_model() -> str:
+    """Get the LLM model from environment variables.
+
+    Returns a default model based on provider if not set.
+
+    Returns:
+        str: The LLM model name.
+
+    """
+    model = os.getenv("SPOOLMAN_LLM_MODEL")
+    if model is not None:
+        return model
+
+    # Return sensible defaults based on provider
+    provider = get_llm_provider()
+    if provider == "openai":
+        return "gpt-4-vision-preview"
+    if provider == "anthropic":
+        return "claude-3-5-sonnet-20241022"
+    if provider == "openai-compatible":
+        return "llava:13b"
+    return "gpt-4-vision-preview"
+
+
+def get_llm_max_concurrent_requests() -> int:
+    """Get the maximum concurrent LLM requests from environment variables.
+
+    Returns 3 if no environment variable was set.
+
+    Returns:
+        int: The maximum concurrent requests.
+
+    """
+    max_concurrent = os.getenv("SPOOLMAN_LLM_MAX_CONCURRENT_REQUESTS", "3")
+    try:
+        value = int(max_concurrent)
+        if value < 1:
+            raise ValueError("Must be at least 1")
+        return value
+    except ValueError as exc:
+        raise ValueError(
+            f"Failed to parse SPOOLMAN_LLM_MAX_CONCURRENT_REQUESTS variable: {exc!s}"
+        ) from exc
+
+
+def get_llm_monthly_request_limit() -> int:
+    """Get the monthly LLM request limit from environment variables.
+
+    Returns 1000 if no environment variable was set.
+
+    Returns:
+        int: The monthly request limit.
+
+    """
+    limit = os.getenv("SPOOLMAN_LLM_MONTHLY_REQUEST_LIMIT", "1000")
+    try:
+        value = int(limit)
+        if value < 0:
+            raise ValueError("Must be non-negative")
+        return value
+    except ValueError as exc:
+        raise ValueError(
+            f"Failed to parse SPOOLMAN_LLM_MONTHLY_REQUEST_LIMIT variable: {exc!s}"
+        ) from exc
+
+
+def get_photo_max_size_mb() -> int:
+    """Get the maximum photo size in MB from environment variables.
+
+    Returns 10 if no environment variable was set.
+
+    Returns:
+        int: The maximum photo size in MB.
+
+    """
+    size_mb = os.getenv("SPOOLMAN_PHOTO_MAX_SIZE_MB", "10")
+    try:
+        value = int(size_mb)
+        if value < 1:
+            raise ValueError("Must be at least 1 MB")
+        return value
+    except ValueError as exc:
+        raise ValueError(
+            f"Failed to parse SPOOLMAN_PHOTO_MAX_SIZE_MB variable: {exc!s}"
+        ) from exc

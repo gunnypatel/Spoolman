@@ -72,3 +72,7 @@ register_setting("base_url", SettingType.STRING, json.dumps(""))
 
 register_setting("locations", SettingType.ARRAY, json.dumps([]))
 register_setting("locations_spoolorders", SettingType.OBJECT, json.dumps({}))
+
+# LLM quota tracking for photo extraction feature
+register_setting("llm_request_count_current_month", SettingType.NUMBER, json.dumps(0))
+register_setting("llm_request_count_reset_date", SettingType.STRING, json.dumps(""))

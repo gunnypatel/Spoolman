@@ -213,6 +213,10 @@ function App() {
                       path="clone/:id"
                       element={<LoadableResourcePage resource="filaments" page="create" mode="clone" />}
                     />
+                    <Route
+                      path="photo-upload"
+                      element={<LoadableResourcePage resource="filaments" page="photo-upload" />}
+                    />
                     <Route path="edit/:id" element={<LoadableResourcePage resource="filaments" page="edit" />} />
                     <Route path="show/:id" element={<LoadableResourcePage resource="filaments" page="show" />} />
                   </Route>

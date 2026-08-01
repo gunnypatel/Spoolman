@@ -29,6 +29,11 @@ requires-python = ">=3.9,<=3.12"
 [project.license]
 text = "MIT"
 
+[project.optional-dependencies]
+photo = [
+    "pillow~=11.0",
+]
+
 [tool.pdm.dev-dependencies]
 dev = [
     "ruff==0.11.0",

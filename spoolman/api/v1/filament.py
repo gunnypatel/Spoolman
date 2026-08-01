@@ -1,21 +1,26 @@
 """Filament related endpoints."""
 
 import asyncio
+import base64
 import logging
+import time
+from datetime import datetime
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from spoolman.api.v1.models import Filament, FilamentEvent, Message, MultiColorDirection
-from spoolman.database import filament
+from spoolman import env
+from spoolman.api.v1.models import ExtractionResponse, ExtractionResult, Filament, FilamentEvent, Message, MultiColorDirection
+from spoolman.database import filament, setting
 from spoolman.database.database import get_db_session
 from spoolman.database.utils import SortOrder
 from spoolman.exceptions import ItemDeleteError
 from spoolman.extra_fields import EntityType, get_extra_fields, validate_extra_field_dict
+from spoolman.services import image_processor, llm_extractor
 from spoolman.ws import websocket_manager
 
 logger = logging.getLogger(__name__)
@@ -524,3 +529,186 @@ async def delete(  # noqa: ANN201
             content={"message": "Failed to delete filament, see server logs for more information."},
         )
     return Message(message="Success!")
+
+
+# Photo extraction endpoint
+
+
+async def check_llm_quota(db: AsyncSession) -> None:
+    """Check if LLM quota has been exceeded.
+
+    Args:
+        db: Database session
+
+    Raises:
+        HTTPException: If quota exceeded (503)
+
+    """
+    # Get current month's request count
+    count = await setting.get(db, "llm_request_count_current_month")
+    current_count = 0
+    if count is not None:
+        import json
+        current_count = json.loads(count.value)
+
+    # Get reset date
+    reset_date_str = await setting.get(db, "llm_request_count_reset_date")
+    needs_reset = False
+
+    if reset_date_str is not None:
+        import json
+        reset_date_value = json.loads(reset_date_str.value)
+        if reset_date_value:
+            try:
+                reset_date = datetime.fromisoformat(reset_date_value)
+                # Check if we're in a new month
+                now = datetime.now(reset_date.tzinfo)
+                if now.month != reset_date.month or now.year != reset_date.year:
+                    needs_reset = True
+            except (ValueError, AttributeError):
+                needs_reset = True
+    else:
+        needs_reset = True
+
+    # Reset counter if needed
+    if needs_reset:
+        import json
+        await setting.set(db, "llm_request_count_current_month", json.dumps(0))
+        await setting.set(db, "llm_request_count_reset_date", json.dumps(datetime.now().isoformat()))
+        current_count = 0
+        logger.info("LLM quota counter reset for new month")
+
+    # Check limit
+    limit = env.get_llm_monthly_request_limit()
+    if current_count >= limit:
+        logger.warning("LLM quota exceeded: %d/%d", current_count, limit)
+        raise HTTPException(
+            status_code=503,
+            detail=f"Monthly LLM request limit exceeded ({current_count}/{limit}). Contact administrator."
+        )
+
+    logger.debug("LLM quota check passed: %d/%d", current_count, limit)
+
+
+async def increment_llm_quota(db: AsyncSession) -> None:
+    """Increment LLM request counter.
+
+    Args:
+        db: Database session
+
+    """
+    import json
+
+    # Get current count
+    count = await setting.get(db, "llm_request_count_current_month")
+    current_count = 0
+    if count is not None:
+        current_count = json.loads(count.value)
+
+    # Increment
+    new_count = current_count + 1
+    await setting.set(db, "llm_request_count_current_month", json.dumps(new_count))
+
+    logger.info("LLM request count incremented: %d", new_count)
+
+
+@router.post(
+    "/extract-from-photo",
+    name="Extract filament data from photo",
+    description=(
+        "Upload a photo of a filament label and extract structured data using LLM vision API. "
+        "Photos are processed entirely in memory and never stored permanently. "
+        "Supported formats: JPEG, PNG, WebP (GIF if Pillow installed). Max size: 10MB."
+    ),
+    response_model=ExtractionResponse,
+    responses={
+        400: {"model": Message, "description": "Invalid file format or corrupted image"},
+        413: {"model": Message, "description": "File too large (>10MB)"},
+        503: {"model": Message, "description": "LLM service unavailable or quota exceeded"},
+    },
+)
+async def extract_from_photo(  # noqa: ANN201
+    file: Annotated[UploadFile, File(description="Photo file (JPEG, PNG, WebP)")],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+):
+    """Extract filament data from a photo of a label.
+
+    This endpoint:
+    1. Validates file format and size
+    2. Checks LLM quota
+    3. Processes image in memory (converts format if needed)
+    4. Sends to LLM for extraction
+    5. Returns structured extraction results
+
+    Privacy: Photos are never stored - processed entirely in RAM and garbage collected.
+    """
+    provider = env.get_llm_provider()
+    model = env.get_llm_model()
+    max_size_bytes = env.get_photo_max_size_mb() * 1024 * 1024
+
+    try:
+        # 1. Validate MIME type
+        if not file.content_type or not image_processor.is_supported_format(file.content_type):
+            supported = ["image/jpeg", "image/png", "image/webp"]
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file format: {file.content_type}. Supported: {', '.join(supported)}"
+            )
+
+        # 2. Read file to memory and validate size
+        file_bytes = await file.read()
+        if len(file_bytes) > max_size_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large: {len(file_bytes)} bytes (max {max_size_bytes} bytes)"
+            )
+
+        logger.info("Processing photo: %s, %d bytes", file.content_type, len(file_bytes))
+
+        # 3. Check LLM quota
+        await check_llm_quota(db)
+
+        # 4. Process image in memory (resize and optimize if Pillow available)
+        # Note: Browsers auto-convert HEIC to JPEG, so no HEIC handling needed
+        processed_bytes = await image_processor.process_image_for_llm(file_bytes, file.content_type)
+
+        # 5. Extract via LLM
+        start_time = time.time()
+        extraction_data = await llm_extractor.extract_from_photo_bytes(processed_bytes)
+        extraction_time_ms = int((time.time() - start_time) * 1000)
+
+        # 6. Increment quota counter
+        await increment_llm_quota(db)
+
+        # 7. Return results (bytes are garbage collected after this)
+        logger.info("Extraction successful: %d ms, %d fields", extraction_time_ms, len(extraction_data))
+
+        return ExtractionResponse(
+            success=True,
+            data=ExtractionResult(**extraction_data),
+            llm_provider=provider,
+            llm_model=model,
+            extraction_time_ms=extraction_time_ms,
+        )
+
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
+    except ValueError as e:
+        # Image processing or LLM errors
+        logger.error("Extraction failed (ValueError): %s", e)
+        return ExtractionResponse(
+            success=False,
+            error=str(e),
+            llm_provider=provider,
+            llm_model=model,
+        )
+    except Exception as e:
+        # Unexpected errors
+        logger.exception("Unexpected error during extraction: %s", e)
+        return ExtractionResponse(
+            success=False,
+            error=f"Unexpected error: {type(e).__name__}",
+            llm_provider=provider,
+            llm_model=model,
+        )
